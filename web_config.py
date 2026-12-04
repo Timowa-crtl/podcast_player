@@ -278,6 +278,11 @@ class WebConfigServer:
         threading.Thread(target=self._server.serve_forever, daemon=True, name="web-config").start()
         log("INFO", f"Web config editor on http://{socket.gethostname()}.local:{self.port}/")
 
+    @property
+    def running_port(self) -> Optional[int]:
+        """The port actually being served, or None if not running."""
+        return self.port if self._server else None
+
     def stop(self):
         if self._server:
             self._server.shutdown()

@@ -254,22 +254,26 @@ class EinkDisplay:
         except Exception as e:
             log("ERROR", f"Display show failed: {e}")
 
-    @property
-    def qr_available(self) -> bool:
-        return QR_AVAILABLE
-
     def show_empty_slot(
         self,
         knob_position: int,
         message: str,
         url: Optional[str] = None,
         footer: str = "",
+        no_qr_message: Optional[str] = None,
     ):
-        """Empty knob position: headline, instructions and (if url) a QR code."""
+        """Empty knob position: headline, instructions and (if url) a QR code.
+
+        no_qr_message replaces message when a url was given but no QR code
+        could be drawn (qrcode not installed, or the data too long).
+        """
         if not self.available:
             return
         try:
-            self._display(self._render_empty_slot(knob_position, message, url, footer))
+            image = self._render_empty_slot(
+                knob_position, message, url, footer, no_qr_message
+            )
+            self._display(image)
         except Exception as e:
             log("ERROR", f"Display show_empty_slot failed: {e}")
 
@@ -365,7 +369,7 @@ class EinkDisplay:
 
         return image
 
-    def _render_empty_slot(self, knob_position, message, url, footer):
+    def _render_empty_slot(self, knob_position, message, url, footer, no_qr_message=None):
         image = Image.new("1", (WIDTH, HEIGHT), 255)
         draw = ImageDraw.Draw(image)
 
@@ -375,6 +379,8 @@ class EinkDisplay:
             qr_x = WIDTH - MARGIN - qr.width
             image.paste(qr, (qr_x, (HEIGHT - qr.height) // 2))
             text_w = qr_x - MARGIN - EMPTY_QR_GAP
+        elif url and no_qr_message:
+            message = no_qr_message
 
         headline = self._truncate_text(
             f"Slot {knob_position} is free", self._font_name, text_w
@@ -407,7 +413,7 @@ class EinkDisplay:
         matrix = q.get_matrix()
         box = max_size // len(matrix)
         if box < 2:
-            log("WARNING", f"QR code too large for display: {data}")
+            log("DEBUG", f"QR code too large for display: {data}")
             return None
         size = len(matrix) * box
         img = Image.new("1", (size, size), 255)

@@ -147,17 +147,17 @@ A knob position with no podcast/album (in podcast mode, music mode, or as a paus
 
 - **Headline** (bold): `Slot N is free`, with a rule underneath.
 - **Instruction** (regular, up to 4 lines): says "a podcast" or "an album" depending on mode.
-- **QR code** (right edge, vertically centered): `http://<Pi IP>:<web_port>/`, error correction M, whole-pixel modules, as large as fits the display height (4 px modules for a typical LAN address).
+- **QR code** (right edge, vertically centered): `http://<Pi IP>:<port>/` (25×25 modules for a typical LAN address), error correction M, whole-pixel modules, as large as fits the display height (4 px modules). `<port>` is the port the running web editor listens on.
 - **Footer** (small): `<Pi IP>:<web_port>` so the address can also be typed.
-- The QR encodes the IP, not `<hostname>.local`, because many Android phones cannot resolve `.local` names.
+- The QR encodes the IP, not `<hostname>.local`, because many Android phones cannot resolve `.local` names. The IP is the one on the default route (not a VPN), never `169.254.x.x`.
 
 Fallbacks (same headline, text only, full width):
 
 | Condition | Instruction | Footer |
 |-----------|-------------|--------|
-| `web_port` is 0 (editor disabled) | "Add a podcast/an album in config.json to use this position" | — |
+| Web editor not running (`web_port` 0, or it failed to start) | "Add a podcast/an album in config.json to use this position" | — |
 | No network address yet | "Connect the player to Wi-Fi to set up …" | — |
-| `qrcode` library not installed | "Open this address in a browser to pick …" | address, regular size |
+| `qrcode` library not installed, or the address is too long for a QR | "Open this address in a browser to pick …" | address, regular size |
 
 While the "no network" fallback is on screen, the main loop checks for an address every 30 s and redraws with the QR code once there is one.
 

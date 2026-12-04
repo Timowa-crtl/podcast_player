@@ -301,6 +301,15 @@ class PodcastPlayer:
             icon="music",
         )
 
+    def _clear_current(self):
+        """Forget the loaded podcast/album so later redraws don't show it."""
+        self.current_podcast_id = None
+        self.current_episode_index = None
+        self.current_music_id = None
+        self.current_music_album_path = None
+        self.current_music_tracks = None
+        self.current_music_track_index = None
+
     def _show_empty_slot(self, knob_position: int, icon: str):
         """Empty knob position: a QR code that opens the web editor.
 
@@ -312,25 +321,26 @@ class PodcastPlayer:
             return
 
         thing = "a podcast" if icon == "podcast" else "an album"
-        port = self.config.web_port
+        port = self.web.running_port  # None if disabled or failed to start
         ip = local_ip() if port else None
-        url = footer = None
 
         if not port:
             message = f"Add {thing} in config.json to use this position"
+            self.display.show_empty_slot(knob_position, message)
         elif not ip:
             message = f"Connect the player to Wi-Fi to set up {thing} here"
+            self.display.show_empty_slot(knob_position, message)
             self._empty_slot_retry = (knob_position, icon)
             self._empty_slot_retry_at = time.time()
         else:
-            footer = f"{ip}:{port}"
-            if self.display.qr_available:
-                url = f"http://{footer}/"
-                message = f"Scan the code to pick {thing} for this position"
-            else:
-                message = f"Open this address in a browser to pick {thing}"
-
-        self.display.show_empty_slot(knob_position, message, url, footer or "")
+            address = f"{ip}:{port}"
+            self.display.show_empty_slot(
+                knob_position,
+                f"Scan the code to pick {thing} for this position",
+                url=f"http://{address}/",
+                footer=address,
+                no_qr_message=f"Open this address in a browser to pick {thing}",
+            )
         self._last_display_update = time.time()
 
     def _retry_empty_slot(self):
@@ -579,11 +589,7 @@ class PodcastPlayer:
             log("WARNING", f"No album for position {knob_position}")
             self._save_current_position()
             self.audio.stop()
-            # Forget the previous album so later redraws don't show it
-            self.current_music_id = None
-            self.current_music_album_path = None
-            self.current_music_tracks = None
-            self.current_music_track_index = None
+            self._clear_current()
             self.led.set_state(LEDState.PAUSED)
             self._show_empty_slot(knob_position, "music")
             return
@@ -622,7 +628,19 @@ class PodcastPlayer:
 
         if not tracks:
             log("WARNING", f"No tracks for album: {album['name']}")
+            self._clear_current()
             self.led.set_state(LEDState.PAUSED)
+            if self.display.available:
+                self.display.show(
+                    name=album["name"],
+                    title="No mp3 files in this folder",
+                    progress=0.0,
+                    knob_position=knob_position,
+                    is_playing=False,
+                    is_completed=False,
+                    icon="music",
+                )
+                self._last_display_update = time.time()
             return
 
         # Clamp track index
@@ -742,8 +760,9 @@ class PodcastPlayer:
     def _reload_config(self):
         """Apply a changed config.json. Runs on the main thread.
 
-        Albums need nothing here: MusicManager re-reads config.json on every
-        knob turn. Podcast slots whose feed URL changed (or were emptied) lose
+        MusicManager re-reads config.json on every knob turn, so albums only
+        matter for the current knob position in music mode: if the album
+        there was filled, emptied or moved, switch to it. Podcast slots whose feed URL changed (or were emptied) lose
         their episodes, and a new RSS check fetches the new feeds.
         """
         old = [self.config.podcast(n) for n in range(1, 13)]
@@ -777,13 +796,10 @@ class PodcastPlayer:
         knob = self.current_podcast_index
         if self.current_mode == SwitchState.PLAYING and knob in changed:
             self.switch_to_podcast(knob)
-        elif (
-            self._is_music_mode()
-            and knob
-            and self.current_music_id != f"music_{knob}"
-        ):
-            # Nothing playing at this position (e.g. an empty slot was just filled)
-            self.switch_to_album(knob)
+        elif self._is_music_mode() and knob:
+            album = self.music_manager.get_album_for_position(knob)
+            if (album or {}).get("path") != self.current_music_album_path:
+                self.switch_to_album(knob)
         elif self.current_mode == SwitchState.PAUSED and knob:
             self._update_display_preview(knob)
         else:
