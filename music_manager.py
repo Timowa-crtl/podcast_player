@@ -28,7 +28,7 @@ class MusicManager:
             log("ERROR", f"Failed to read config: {e}")
             return {"music_dir": str(Path.home() / "music"), "albums": []}
 
-        music_dir = data.get("music_dir", str(Path.home() / "music"))
+        music_dir = str(Path(data.get("music_dir", "~/music")).expanduser())
         albums = data.get("albums", [])
         return {"music_dir": music_dir, "albums": albums}
 

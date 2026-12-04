@@ -51,7 +51,7 @@ def _trim(items: list) -> list:
 def _list_folders(music_dir: str) -> list:
     try:
         return sorted(
-            (d.name for d in Path(music_dir).iterdir() if d.is_dir()),
+            (d.name for d in Path(music_dir).expanduser().iterdir() if d.is_dir()),
             key=natural_sort_key,
         )
     except OSError:

@@ -122,7 +122,7 @@ class Config:
 
     @property
     def music_dir(self):
-        return self._data["music_dir"]
+        return str(Path(self._data["music_dir"]).expanduser())
 
     @property
     def albums(self):
