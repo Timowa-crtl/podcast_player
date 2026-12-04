@@ -17,7 +17,7 @@ from led_controller import LEDController, LEDState
 from music_manager import MusicManager
 from podcast_manager import PodcastManager
 from state_manager import StateManager
-from utils import log, set_led_controller
+from utils import local_ip, log, set_led_controller
 from web_config import WebConfigServer
 
 # How often to poll in run-loop (seconds)
@@ -25,6 +25,9 @@ POLL_INTERVAL = 0.2
 
 # How often to refresh the e-ink progress bar during playback (seconds)
 DISPLAY_UPDATE_INTERVAL = 10
+
+# Empty-slot screen waiting for a network address: retry this often (seconds)
+EMPTY_SLOT_RETRY_INTERVAL = 30
 
 # Rotary debounce needs multiple stable reads before we trust the position.
 # Poll this many times on startup so we don't act on the default (position 1).
@@ -77,9 +80,14 @@ class PodcastPlayer:
         # Shared state
         self.current_mode = SwitchState.PAUSED
         self.current_podcast_index: Optional[int] = None
+        # PLAYING or MUSIC_MODE: which kind of slot the paused preview shows
+        self._last_play_mode: Optional[SwitchState] = None
 
         # Display timing
         self._last_display_update = 0.0
+        # (knob_position, icon) of an empty-slot screen still waiting for an IP
+        self._empty_slot_retry: Optional[tuple] = None
+        self._empty_slot_retry_at = 0.0
 
         # RSS check deferral
         self._check_deferred = False
@@ -208,8 +216,8 @@ class PodcastPlayer:
             return
 
         if self.current_mode == SwitchState.PAUSED:
-            # Guess which mode to preview: if music was last active, preview music
-            if self.current_music_id is not None:
+            # Preview the kind of slot of the mode we paused from
+            if self._last_play_mode == SwitchState.MUSIC_MODE:
                 self._preview_album(knob_position)
             else:
                 self._preview_podcast(knob_position)
@@ -293,20 +301,65 @@ class PodcastPlayer:
             icon="music",
         )
 
+    def _clear_current(self):
+        """Forget the loaded podcast/album so later redraws don't show it."""
+        self.current_podcast_id = None
+        self.current_episode_index = None
+        self.current_music_id = None
+        self.current_music_album_path = None
+        self.current_music_tracks = None
+        self.current_music_track_index = None
+
     def _show_empty_slot(self, knob_position: int, icon: str):
-        """Show that nothing is configured at this knob position."""
+        """Empty knob position: a QR code that opens the web editor.
+
+        Falls back to text when the editor is disabled, there is no network
+        address yet (retried from the main loop), or qrcode is not installed.
+        """
+        self._empty_slot_retry = None
         if not self.display.available:
             return
-        self.display.show(
-            name="Empty slot",
-            title="Nothing configured at this position",
-            progress=0.0,
-            knob_position=knob_position,
-            is_playing=False,
-            is_completed=False,
-            icon=icon,
-        )
+
+        thing = "a podcast" if icon == "podcast" else "an album"
+        port = self.web.running_port  # None if disabled or failed to start
+        ip = local_ip() if port else None
+
+        if not port:
+            message = f"Add {thing} in config.json to use this position"
+            self.display.show_empty_slot(knob_position, message)
+        elif not ip:
+            message = f"Connect the player to Wi-Fi to set up {thing} here"
+            self.display.show_empty_slot(knob_position, message)
+            self._empty_slot_retry = (knob_position, icon)
+            self._empty_slot_retry_at = time.time()
+        else:
+            address = f"{ip}:{port}"
+            self.display.show_empty_slot(
+                knob_position,
+                f"Scan the code to pick {thing} for this position",
+                url=f"http://{address}/",
+                footer=address,
+                no_qr_message=f"Open this address in a browser to pick {thing}",
+            )
         self._last_display_update = time.time()
+
+    def _retry_empty_slot(self):
+        """Redraw a waiting empty-slot screen once the network is up."""
+        if time.time() - self._empty_slot_retry_at < EMPTY_SLOT_RETRY_INTERVAL:
+            return
+        self._empty_slot_retry_at = time.time()
+        if not local_ip():
+            return
+        knob, icon = self._empty_slot_retry
+        still_empty = (
+            not self.config.podcast(knob)
+            if icon == "podcast"
+            else not self.music_manager.get_album_for_position(knob)
+        )
+        if still_empty:
+            self._show_empty_slot(knob, icon)
+        else:
+            self._empty_slot_retry = None
 
     def _capture_duration(self):
         """Read duration from VLC and store it. Called once right after play().
@@ -530,11 +583,13 @@ class PodcastPlayer:
 
     def switch_to_album(self, knob_position: int):
         """Switch to album by knob position (1-12)."""
+        self.current_podcast_index = knob_position
         album = self.music_manager.get_album_for_position(knob_position)
         if not album:
             log("WARNING", f"No album for position {knob_position}")
             self._save_current_position()
             self.audio.stop()
+            self._clear_current()
             self.led.set_state(LEDState.PAUSED)
             self._show_empty_slot(knob_position, "music")
             return
@@ -573,7 +628,19 @@ class PodcastPlayer:
 
         if not tracks:
             log("WARNING", f"No tracks for album: {album['name']}")
+            self._clear_current()
             self.led.set_state(LEDState.PAUSED)
+            if self.display.available:
+                self.display.show(
+                    name=album["name"],
+                    title="No mp3 files in this folder",
+                    progress=0.0,
+                    knob_position=knob_position,
+                    is_playing=False,
+                    is_completed=False,
+                    icon="music",
+                )
+                self._last_display_update = time.time()
             return
 
         # Clamp track index
@@ -693,8 +760,9 @@ class PodcastPlayer:
     def _reload_config(self):
         """Apply a changed config.json. Runs on the main thread.
 
-        Albums need nothing here: MusicManager re-reads config.json on every
-        knob turn. Podcast slots whose feed URL changed (or were emptied) lose
+        MusicManager re-reads config.json on every knob turn, so albums only
+        matter for the current knob position in music mode: if the album
+        there was filled, emptied or moved, switch to it. Podcast slots whose feed URL changed (or were emptied) lose
         their episodes, and a new RSS check fetches the new feeds.
         """
         old = [self.config.podcast(n) for n in range(1, 13)]
@@ -728,6 +796,10 @@ class PodcastPlayer:
         knob = self.current_podcast_index
         if self.current_mode == SwitchState.PLAYING and knob in changed:
             self.switch_to_podcast(knob)
+        elif self._is_music_mode() and knob:
+            album = self.music_manager.get_album_for_position(knob)
+            if (album or {}).get("path") != self.current_music_album_path:
+                self.switch_to_album(knob)
         elif self.current_mode == SwitchState.PAUSED and knob:
             self._update_display_preview(knob)
         else:
@@ -746,6 +818,7 @@ class PodcastPlayer:
 
     def handle_switch_change(self, state: SwitchState, podcast_index):
         """Handle mode or podcast/album selection change."""
+        self._empty_slot_retry = None  # whatever is drawn next replaces it
         mode_changed = state != self.current_mode
         knob_changed = podcast_index != self.current_podcast_index
 
@@ -756,6 +829,8 @@ class PodcastPlayer:
             self._save_current_position()
 
             self.current_mode = state
+            if state != SwitchState.PAUSED:
+                self._last_play_mode = state
 
             if state == SwitchState.PAUSED:
                 self.pause()
@@ -874,6 +949,9 @@ class PodcastPlayer:
                     > DISPLAY_UPDATE_INTERVAL
                 ):
                     self._update_display()
+
+                if self._empty_slot_retry:
+                    self._retry_empty_slot()
 
                 state, podcast = self.hardware.read_state()
                 if state != last_state or podcast != last_podcast:

@@ -1,5 +1,6 @@
 """Utility functions and helpers."""
 
+import socket
 import sys
 from datetime import datetime
 from typing import Callable
@@ -93,3 +94,24 @@ def format_file_size(bytes_size: float) -> str:
             return f"{bytes_size:.1f} {unit}"
         bytes_size /= 1024
     return f"{bytes_size:.1f} TB"
+
+
+def local_ip():
+    """The Pi's LAN IPv4 address, or None while there is no network.
+
+    Connecting a UDP socket only picks the outgoing interface; no packet is
+    sent. A public target follows the default route (the home network, not a
+    VPN that routes 10/8); a private one covers networks without internet.
+    """
+    for target in ("8.8.8.8", "10.254.254.254"):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((target, 1))
+            ip = s.getsockname()[0]
+        except OSError:
+            continue
+        finally:
+            s.close()
+        if not ip.startswith(("127.", "0.", "169.254.")):
+            return ip
+    return None

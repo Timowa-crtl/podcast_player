@@ -6,6 +6,8 @@ Layout (see specs.md for full details):
   - Name line: name (bold) + completion checkbox, width restricted to avoid dot circle
   - Title: up to 2 lines, word-wrapped, truncated with '...'
   - Progress bar: full width, bottom
+Empty knob positions use their own layout: headline + instruction left,
+QR code to the web editor right (show_empty_slot).
 
 Completely optional — gracefully disabled if hardware or libs are missing.
 """
@@ -30,6 +32,13 @@ try:
     PIL_AVAILABLE = True
 except ImportError:
     PIL_AVAILABLE = False
+
+try:
+    import qrcode
+
+    QR_AVAILABLE = True
+except ImportError:
+    QR_AVAILABLE = False
 
 try:
     from waveshare_epd import epd2in13_V4
@@ -87,6 +96,16 @@ CHECK_GAP = 5
 FONT_SIZE_NAME = 14
 FONT_SIZE_TITLE = 12
 
+# Empty-slot screen (layout B: instructions left, QR code right)
+FONT_SIZE_SMALL = 10
+EMPTY_HEADLINE_Y = 10
+EMPTY_RULE_Y = 30
+EMPTY_BODY_Y = 38
+EMPTY_BODY_LINE = 15
+EMPTY_BODY_LINES = 4
+EMPTY_FOOTER_Y = 104
+EMPTY_QR_GAP = 10
+
 # Full refresh interval (partial refreshes between full refreshes)
 FULL_REFRESH_INTERVAL = 100
 
@@ -117,6 +136,7 @@ class EinkDisplay:
         # Load fonts
         self._font_name = self._load_font(FONT_SIZE_NAME, bold=True)
         self._font_title = self._load_font(FONT_SIZE_TITLE)
+        self._font_small = self._load_font(FONT_SIZE_SMALL)
 
         # Load mode icons from PNG files
         self._load_icons(icons_dir)
@@ -234,6 +254,29 @@ class EinkDisplay:
         except Exception as e:
             log("ERROR", f"Display show failed: {e}")
 
+    def show_empty_slot(
+        self,
+        knob_position: int,
+        message: str,
+        url: Optional[str] = None,
+        footer: str = "",
+        no_qr_message: Optional[str] = None,
+    ):
+        """Empty knob position: headline, instructions and (if url) a QR code.
+
+        no_qr_message replaces message when a url was given but no QR code
+        could be drawn (qrcode not installed, or the data too long).
+        """
+        if not self.available:
+            return
+        try:
+            image = self._render_empty_slot(
+                knob_position, message, url, footer, no_qr_message
+            )
+            self._display(image)
+        except Exception as e:
+            log("ERROR", f"Display show_empty_slot failed: {e}")
+
     def show_blank(self):
         """Clear to white (partial refresh)."""
         if not self.available:
@@ -325,6 +368,63 @@ class EinkDisplay:
         self._draw_progress_bar(draw, MARGIN, BAR_Y, BAR_WIDTH, BAR_HEIGHT, progress)
 
         return image
+
+    def _render_empty_slot(self, knob_position, message, url, footer, no_qr_message=None):
+        image = Image.new("1", (WIDTH, HEIGHT), 255)
+        draw = ImageDraw.Draw(image)
+
+        text_w = WIDTH - 2 * MARGIN
+        qr = self._make_qr(url, HEIGHT - 2 * MARGIN) if url else None
+        if qr is not None:
+            qr_x = WIDTH - MARGIN - qr.width
+            image.paste(qr, (qr_x, (HEIGHT - qr.height) // 2))
+            text_w = qr_x - MARGIN - EMPTY_QR_GAP
+        elif url and no_qr_message:
+            message = no_qr_message
+
+        headline = self._truncate_text(
+            f"Slot {knob_position} is free", self._font_name, text_w
+        )
+        draw.text((MARGIN, EMPTY_HEADLINE_Y), headline, font=self._font_name, fill=0)
+        draw.line([(MARGIN, EMPTY_RULE_Y), (MARGIN + text_w, EMPTY_RULE_Y)], fill=0)
+
+        lines = self._wrap_text(message, self._font_title, text_w, EMPTY_BODY_LINES)
+        for i, line in enumerate(lines):
+            y = EMPTY_BODY_Y + i * EMPTY_BODY_LINE
+            draw.text((MARGIN, y), line, font=self._font_title, fill=0)
+
+        if footer:
+            # Without a QR code the address is the call to action: make it bigger
+            font = self._font_small if qr is not None else self._font_title
+            footer = self._truncate_text(footer, font, text_w)
+            draw.text((MARGIN, EMPTY_FOOTER_Y), footer, font=font, fill=0)
+
+        return image
+
+    def _make_qr(self, data, max_size):
+        """1-bit QR image with whole-pixel modules, at most max_size square."""
+        if not QR_AVAILABLE:
+            return None
+        q = qrcode.QRCode(
+            error_correction=qrcode.constants.ERROR_CORRECT_M, box_size=1, border=0
+        )
+        q.add_data(data)
+        q.make(fit=True)
+        matrix = q.get_matrix()
+        box = max_size // len(matrix)
+        if box < 2:
+            log("DEBUG", f"QR code too large for display: {data}")
+            return None
+        size = len(matrix) * box
+        img = Image.new("1", (size, size), 255)
+        draw = ImageDraw.Draw(img)
+        for r, row in enumerate(matrix):
+            for c, dark in enumerate(row):
+                if dark:
+                    draw.rectangle(
+                        [c * box, r * box, c * box + box - 1, r * box + box - 1], fill=0
+                    )
+        return img
 
     # --- Drawing primitives ------------------------------------------------
 

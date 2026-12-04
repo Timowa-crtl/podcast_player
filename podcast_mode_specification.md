@@ -147,7 +147,7 @@ After updating episodes for a podcast, any files in that podcast's directory tha
 
 ### Error handling
 
-- Empty slot (`null` or beyond the list) → stop, LED off, display shows "Empty slot"
+- Empty slot (`null` or beyond the list) → stop, LED off, display shows a QR code to the web editor (see `eink_specification.md`, Empty slot)
 - No episodes downloaded yet → log warning, stay silent, LED off
 - Episode file missing from disk → log error, stay silent, LED off
 - RSS fetch timeout or parse error → log warning/error, skip that feed

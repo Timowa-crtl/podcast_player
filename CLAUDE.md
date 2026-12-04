@@ -31,7 +31,7 @@ There is no test suite. Component scripts (`hardware.py`, `led_controller.py`) d
 - **`state_manager.py`** — Persists everything to `state.json` (gitignored). Save calls are throttled to ≤1/sec unless `force=True`. Top-level keys: `podcasts`, `music`, `feed_cache`, `last_check`. Podcast state is keyed by `podcast_<n>`; music state by `music_<n>`.
 - **`led_controller.py`** — Owns LED state machine. `utils.log()` automatically triggers `WARNING`/`ERROR` LED patterns via a global reference set in `set_led_controller()`.
 - **`web_config.py`** — stdlib `http.server` config editor (podcasts, `music_dir`, albums) started as a daemon thread by `PodcastPlayer.run`. After an atomic save it calls `request_config_reload()`, which only sets an Event; the main loop then runs `_reload_config()` so all player mutation stays on the main thread.
-- **`eink_display.py`** — Optional. Disabled silently if `PIL` or `waveshare_epd` is missing. Uses partial refreshes with a full refresh every 100 updates.
+- **`eink_display.py`** — Optional. Disabled silently if `PIL` or `waveshare_epd` is missing. Uses partial refreshes with a full refresh every 100 updates. Empty knob positions show a QR code to the web editor (`show_empty_slot`, needs the optional `qrcode` package; falls back to text).
 
 ### Main loop responsibilities (`PodcastPlayer.run`)
 
