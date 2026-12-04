@@ -126,7 +126,40 @@ Dots are numbered 1–12 clockwise, starting from the bottom-left:
 | Music paused | ⏸ | album display name | track filename | completion state | frozen | music |
 | Album completed | ⏸ | album display name | last track filename | ☑ | full | music |
 | No episode | ⏸ | podcast name | "Error - no episode found" | ☐ | empty | podcast |
+| Empty slot | — | — | — | — | — | — (own layout, see below) |
 | Blank | — | — | — | — | — | — |
+
+### Empty slot → QR code to the web editor
+
+A knob position with no podcast/album (in podcast mode, music mode, or as a paused preview) stays silent and shows its own layout, so a new user finds the web editor at the moment they can use it:
+
+```
+┌──────────────────────────────────────────┐
+│ Slot 7 is free          ███ ▄▄ █ ███    │
+│ ────────────────        █ █ ▀█▄  █ █    │
+│ Scan the code to        ███ █ ▀█ ███    │
+│ pick a podcast          ▄▄ ▀█▄▀ ▄▄▀█    │
+│ for this position       ███  █▀▄█ ▀▄    │
+│                         █ █ ▀▄ █▄▀█    │
+│ 192.168.178.42:8080     ███ ▄█▀ ▀▄█▄    │
+└──────────────────────────────────────────┘
+```
+
+- **Headline** (bold): `Slot N is free`, with a rule underneath.
+- **Instruction** (regular, up to 4 lines): says "a podcast" or "an album" depending on mode.
+- **QR code** (right edge, vertically centered): `http://<Pi IP>:<web_port>/`, error correction M, whole-pixel modules, as large as fits the display height (4 px modules for a typical LAN address).
+- **Footer** (small): `<Pi IP>:<web_port>` so the address can also be typed.
+- The QR encodes the IP, not `<hostname>.local`, because many Android phones cannot resolve `.local` names.
+
+Fallbacks (same headline, text only, full width):
+
+| Condition | Instruction | Footer |
+|-----------|-------------|--------|
+| `web_port` is 0 (editor disabled) | "Add a podcast/an album in config.json to use this position" | — |
+| No network address yet | "Connect the player to Wi-Fi to set up …" | — |
+| `qrcode` library not installed | "Open this address in a browser to pick …" | address, regular size |
+
+While the "no network" fallback is on screen, the main loop checks for an address every 30 s and redraws with the QR code once there is one.
 
 ### Boot / no content → blank
 
