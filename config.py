@@ -17,7 +17,7 @@ DEFAULTS = {
     "position_save_interval": 5,
     "download_timeout": 30,
     "rss_timeout": 10,
-    "music_dir": str(Path.home() / "music"),
+    "music_dir": "~/music",  # "~" is expanded where it is used
     "albums": [],
     "web_port": 8080,  # web config editor; 0 disables it
 }

@@ -113,9 +113,7 @@ class ConfigEditor:
             if not folder:
                 errors.append(f"Album {n}: pick a folder")
 
-        music_dir = get("music_dir")
-        if not music_dir:
-            errors.append("Music folder is missing")
+        music_dir = get("music_dir")  # empty = use the default
         if not any(podcasts):
             errors.append("At least one podcast is required")
 
@@ -125,7 +123,10 @@ class ConfigEditor:
         """Merge values into config.json and write it atomically."""
         with self._lock:
             data = self.load()
-            data["music_dir"] = values["music_dir"]
+            if values["music_dir"]:
+                data["music_dir"] = values["music_dir"]
+            else:
+                data.pop("music_dir", None)
             data["podcasts"] = _trim(list(values["podcasts"]))
             albums = []
             for a in values["albums"]:
@@ -176,11 +177,12 @@ def render_page(values: dict, errors: list = None, saved: bool = False) -> str:
     out.append("</table>")
 
     music_dir = values["music_dir"]
-    folders = _list_folders(music_dir)
+    folders = _list_folders(music_dir or DEFAULTS["music_dir"])
     out.append("<h2>Music</h2>")
     out.append(
         f"<p>Music folder <input name='music_dir' value='{e(music_dir)}'></p>"
-        "<p class='hint'>Save after changing the music folder to refresh the folder lists. "
+        "<p class='hint'>Leave empty to use the default (~/music). "
+        "Save after changing the music folder to refresh the folder lists. "
         "Leave every album empty to use the first 12 folders alphabetically.</p>"
     )
     if not folders:
