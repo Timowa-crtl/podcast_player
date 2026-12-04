@@ -80,6 +80,8 @@ class PodcastPlayer:
         # Shared state
         self.current_mode = SwitchState.PAUSED
         self.current_podcast_index: Optional[int] = None
+        # PLAYING or MUSIC_MODE: which kind of slot the paused preview shows
+        self._last_play_mode: Optional[SwitchState] = None
 
         # Display timing
         self._last_display_update = 0.0
@@ -214,8 +216,8 @@ class PodcastPlayer:
             return
 
         if self.current_mode == SwitchState.PAUSED:
-            # Guess which mode to preview: if music was last active, preview music
-            if self.current_music_id is not None:
+            # Preview the kind of slot of the mode we paused from
+            if self._last_play_mode == SwitchState.MUSIC_MODE:
                 self._preview_album(knob_position)
             else:
                 self._preview_podcast(knob_position)
@@ -571,11 +573,17 @@ class PodcastPlayer:
 
     def switch_to_album(self, knob_position: int):
         """Switch to album by knob position (1-12)."""
+        self.current_podcast_index = knob_position
         album = self.music_manager.get_album_for_position(knob_position)
         if not album:
             log("WARNING", f"No album for position {knob_position}")
             self._save_current_position()
             self.audio.stop()
+            # Forget the previous album so later redraws don't show it
+            self.current_music_id = None
+            self.current_music_album_path = None
+            self.current_music_tracks = None
+            self.current_music_track_index = None
             self.led.set_state(LEDState.PAUSED)
             self._show_empty_slot(knob_position, "music")
             return
@@ -769,6 +777,13 @@ class PodcastPlayer:
         knob = self.current_podcast_index
         if self.current_mode == SwitchState.PLAYING and knob in changed:
             self.switch_to_podcast(knob)
+        elif (
+            self._is_music_mode()
+            and knob
+            and self.current_music_id != f"music_{knob}"
+        ):
+            # Nothing playing at this position (e.g. an empty slot was just filled)
+            self.switch_to_album(knob)
         elif self.current_mode == SwitchState.PAUSED and knob:
             self._update_display_preview(knob)
         else:
@@ -798,6 +813,8 @@ class PodcastPlayer:
             self._save_current_position()
 
             self.current_mode = state
+            if state != SwitchState.PAUSED:
+                self._last_play_mode = state
 
             if state == SwitchState.PAUSED:
                 self.pause()
