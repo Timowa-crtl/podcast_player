@@ -43,10 +43,6 @@
     {
       "name": "Der Tag (Deutschlandfunk)",
       "rss_url": "https://www.deutschlandfunk.de/podcast-104.xml"
-    },
-    {
-      "name": "Radiolab",
-      "rss_url": "https://feeds.simplecast.com/EmVW7VGp"
     }
   ],
   "albums": [],

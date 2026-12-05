@@ -12,7 +12,7 @@ Turn your Raspberry Pi into a tactile podcast and music player. Assign your podc
 - Audio plays through **VLC → ALSA** out of the Pi's 3.5 mm jack.
 - Two **status LEDs** show what the player is doing (green = playing or activity, red = warning/error).
 - New podcast episodes are fetched **hourly**.
-- An optional **Waveshare 2.13″ e-ink display** shows the current podcast/album, episode title, and a progress bar.
+- An optional **Waveshare 2.13″ e-ink display** shows the current podcast/album, episode title, and a progress bar. On an empty knob position it shows a QR code linking to the web editor, so you can fill the slot from your phone.
 
 
 ## Hardware
@@ -64,13 +64,14 @@ Download the STL files from **[Thingiverse](https://www.thingiverse.com/thing:72
 
 4. **(Optional) E-ink display setup**
    - Enable SPI: `sudo raspi-config` → Interface Options → SPI → Enable
-   - Install extras: `sudo apt install python3-spidev python3-numpy`
+   - Install extras: `sudo apt install python3-spidev python3-numpy python3-qrcode`
+   - `python3-qrcode` is only needed for the QR code on empty slots; without it, empty slots show text instead.
    - The `waveshare_epd` driver is vendored in this repo — no separate install needed.
    - If `PIL` or `waveshare_epd` is missing, the display is silently disabled and the rest of the player works normally.
 
 ## Configuration
 
-The repo ships a preset, `config.default.json`, with 12 podcasts; albums are auto-discovered from `~/music`. On first start the player copies it to `config.json`, which is yours: it is not tracked by git, so your edits never conflict with a `git pull`. Edit `config.json` (or use the web editor below) to customize your podcasts, albums and settings. To go back to the preset, delete `config.json` and restart.
+The repo ships a preset, `config.default.json`, with 11 podcasts (knob position 12 is left empty); albums are auto-discovered from `~/music`. On first start the player copies it to `config.json`, which is yours: it is not tracked by git, so your edits never conflict with a `git pull`. Edit `config.json` (or use the web editor below) to customize your podcasts, albums and settings. To go back to the preset, delete `config.json` and restart.
 
 ### Web editor
 
@@ -86,6 +87,7 @@ While the player runs, feeds, the music folder and albums can be edited from any
 
 ```bash
 python3 main.py                  # start the player (Ctrl+C to stop)
+python3 main.py --skip-check     # start without the initial RSS check
 ```
 
 ### Inspect state
