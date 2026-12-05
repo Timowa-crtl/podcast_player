@@ -77,6 +77,9 @@ The repo ships a preset, `config.default.json`, with 11 podcasts (knob position 
 
 While the player runs, feeds, the music folder and albums can be edited from any browser in your local network at **http://knob.local:8080** (or `http://<pi-ip>:8080`). Each of the 12 rows is a knob position; leave a row blank for an empty slot. Changes apply without restarting; the previous config is kept as `config.json.bak`.
 
+- **Settings:** how often to check for new episodes, plus an *Advanced* section (debug logging, feed and download timeouts). The player reads these only at startup, so after changing one the page shows a **Restart player** button. Other keys (`web_port`, `episodes_dir`, `max_episodes_per_podcast`, `position_save_interval`) can only be changed in `config.json`.
+- **Logs:** `/log` (linked top right) shows the last 500 lines of `podcast.log` with a *Copy all* button. If that file doesn't exist, it shows the player's recent log lines instead.
+
 - For the `knob.local` name, set the Pi's hostname to `knob` (`sudo raspi-config` → System Options → Hostname). Raspberry Pi OS resolves `<hostname>.local` via avahi out of the box.
 - Change the port with `"web_port"` in `config.json`; `0` disables the editor. There is no login, so only use it on a trusted network.
 - `python3 web_config.py` starts the editor on its own, without the player.

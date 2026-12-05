@@ -2,6 +2,7 @@
 
 import socket
 import sys
+from collections import deque
 from datetime import datetime
 from typing import Callable
 
@@ -10,6 +11,10 @@ _led_controller = None
 
 # Cache debug mode (loaded once)
 _debug_mode = None
+
+# Recent log lines, for the web editor's log page when podcast.log is missing
+LOG_BUFFER_LINES = 500
+_recent_lines = deque(maxlen=LOG_BUFFER_LINES)
 
 
 def _get_debug_mode():
@@ -37,7 +42,7 @@ def log(level: str, message: str):
     if level == "DEBUG" and not _get_debug_mode():
         return
 
-    timestamp = datetime.now().strftime("%H:%M:%S")
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     colors = {
         "DEBUG": "\033[36m",
         "INFO": "\033[32m",
@@ -46,10 +51,13 @@ def log(level: str, message: str):
     }
     reset = "\033[0m"
 
+    plain = f"[{timestamp}] {level:8} {message}"
+    _recent_lines.append(plain)
+
     if sys.stdout.isatty():
         out = f"[{timestamp}] {colors.get(level, '')}{level:8}{reset} {message}"
     else:
-        out = f"[{timestamp}] {level:8} {message}"
+        out = plain
 
     print(out, file=sys.stderr if level in ("WARNING", "ERROR") else sys.stdout)
 
@@ -59,6 +67,11 @@ def log(level: str, message: str):
 
         state = LEDState.ERROR if level == "ERROR" else LEDState.WARNING
         _led_controller.set_state(state)
+
+
+def recent_log_lines() -> list:
+    """The last LOG_BUFFER_LINES lines logged by this process."""
+    return list(_recent_lines)
 
 
 def safe_cleanup(cleanup_func: Callable) -> bool:
