@@ -63,9 +63,11 @@ class PodcastPlayer:
             config.web_port,
             config_path=str(config.path),
             on_saved=self.request_config_reload,
+            on_restart=self.request_restart,
         )
         # Set by the web thread; consumed by the main loop
         self._config_reload_requested = threading.Event()
+        self._restart_requested = threading.Event()
 
         # Podcast state
         self.current_podcast_id: Optional[str] = None
@@ -757,6 +759,14 @@ class PodcastPlayer:
         """Called from the web server thread after config.json was saved."""
         self._config_reload_requested.set()
 
+    def request_restart(self):
+        """Called from the web server thread; run() returns and main.py re-executes."""
+        self._restart_requested.set()
+
+    @property
+    def restart_requested(self) -> bool:
+        return self._restart_requested.is_set()
+
     def _reload_config(self):
         """Apply a changed config.json. Runs on the main thread.
 
@@ -913,9 +923,15 @@ class PodcastPlayer:
             while True:
                 schedule.run_pending()
 
+                # Apply a pending reload before restarting: it resets state for
+                # podcast slots whose feed changed, which a fresh process can't detect.
                 if self._config_reload_requested.is_set():
                     self._config_reload_requested.clear()
                     self._reload_config()
+
+                if self._restart_requested.is_set():
+                    log("INFO", "🔄 Restart requested via web editor")
+                    return
 
                 # Track how long audio has been idle, for deferred RSS checks
                 if self.audio.is_playing():
