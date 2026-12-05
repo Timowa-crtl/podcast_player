@@ -923,13 +923,15 @@ class PodcastPlayer:
             while True:
                 schedule.run_pending()
 
-                if self._restart_requested.is_set():
-                    log("INFO", "🔄 Restart requested via web editor")
-                    return
-
+                # Apply a pending reload before restarting: it resets state for
+                # podcast slots whose feed changed, which a fresh process can't detect.
                 if self._config_reload_requested.is_set():
                     self._config_reload_requested.clear()
                     self._reload_config()
+
+                if self._restart_requested.is_set():
+                    log("INFO", "🔄 Restart requested via web editor")
+                    return
 
                 # Track how long audio has been idle, for deferred RSS checks
                 if self.audio.is_playing():

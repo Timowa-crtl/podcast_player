@@ -6,9 +6,9 @@ as null so slot N always maps to knob position N.
 
 Only podcasts, albums, music_dir and the SETTINGS keys are touched; every
 other key in config.json is preserved. Writes are atomic and keep
-config.json.bak. Feeds and albums apply live; SETTINGS are read once at
-startup, so changing them shows a "restart required" banner with a restart
-button (when running inside the player).
+config.json.bak. Feeds, albums and timeouts apply live; RESTART_SETTINGS are
+read once at startup, so changing them shows a "restart required" banner with
+a restart button (when running inside the player).
 
 /log shows the tail of podcast.log (next to this file), or this process's
 recent log lines if that file does not exist.
@@ -19,19 +19,25 @@ import json
 import os
 import socket
 import threading
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs
 
-from config import DEFAULTS, MAX_SLOTS, ensure_config, validate
+from config import DEFAULTS, MAX_SLOTS, Config, ensure_config, validate
 from music_manager import natural_sort_key
 from utils import log, recent_log_lines
 
 MAX_BODY_BYTES = 64 * 1024
 
-# Settings the editor exposes. The player reads them only at startup.
+# Settings the editor exposes.
 SETTINGS = ("check_interval_hours", "debug_mode", "download_timeout", "rss_timeout")
+# The subset the player reads only at startup (timeouts are read live from Config).
+RESTART_SETTINGS = ("check_interval_hours", "debug_mode")
+# Changes on every process start (os.execv keeps the PID), so the
+# "restarting" page can tell the new process from the old one.
+BOOT_ID = uuid.uuid4().hex
 # Offered in the menu: divisors of 24, so checks stay evenly spaced on round
 # clock hours. Any 1-24 is accepted, so a hand-edited value can be kept.
 CHECK_INTERVALS = (1, 2, 3, 4, 6, 8, 12, 24)
@@ -51,7 +57,7 @@ input,select{width:100%;box-sizing:border-box;font:inherit;padding:3px}
 .hint{color:#777;font-size:.9em}button{font:inherit;padding:.4em 1.6em;margin:1.5em 0}
 .msg button{margin:.5em 0 0}nav{float:right;margin-top:.3em}
 details{margin-top:1em}summary{cursor:pointer;color:#555}
-label{display:block;margin:.5em 0}label input[type=number]{width:6em}
+label{display:block;margin:.5em 0}label input[inputmode=numeric]{width:6em}
 label input[type=checkbox]{width:auto}select.short{width:auto}
 textarea{width:100%;height:70vh;box-sizing:border-box;font:12px/1.35 ui-monospace,monospace;white-space:pre}
 """
@@ -70,8 +76,8 @@ def _trim(items: list) -> list:
     return items
 
 
-def _settings(data: dict) -> dict:
-    return {k: data.get(k, DEFAULTS[k]) for k in SETTINGS}
+def _settings(data: dict, keys: tuple = SETTINGS) -> dict:
+    return {k: data.get(k, DEFAULTS[k]) for k in keys}
 
 
 def read_log() -> tuple:
@@ -111,7 +117,7 @@ class ConfigEditor:
         self._lock = threading.Lock()
         # Settings as the running player loaded them (it reads them only at startup)
         try:
-            self.applied_settings = _settings(self.load())
+            self.applied_settings = _settings(self.load(), RESTART_SETTINGS)
         except (OSError, ValueError):
             self.applied_settings = None
 
@@ -120,7 +126,7 @@ class ConfigEditor:
         if self.applied_settings is None:
             return False
         try:
-            return _settings(self.load()) != self.applied_settings
+            return _settings(self.load(), RESTART_SETTINGS) != self.applied_settings
         except (OSError, ValueError):
             return False
 
@@ -145,8 +151,13 @@ class ConfigEditor:
         }
 
     @staticmethod
-    def parse_form(form: dict) -> tuple:
-        """Turn POSTed fields into (values, errors)."""
+    def parse_form(form: dict, current_settings: Optional[dict] = None) -> tuple:
+        """Turn POSTed fields into (values, errors).
+
+        A setting left at its current config.json value is kept as is, even if
+        it is outside what the form allows, so a hand-edited value never blocks
+        saving other changes.
+        """
 
         def get(key):
             return form.get(key, [""])[0].strip()
@@ -184,6 +195,10 @@ class ConfigEditor:
         }
         for key, label in labels.items():
             raw = get(key)
+            if current_settings is not None and key in current_settings \
+                    and raw == str(current_settings[key]):
+                settings[key] = current_settings[key]
+                continue
             try:
                 value = int(raw)
             except ValueError:
@@ -317,15 +332,16 @@ def render_page(values: dict, errors: list = None, saved: bool = False,
         sel = " selected" if h == interval else ""
         opts.append(f"<option value='{h}'{sel}>{h} hour{'s' if h != 1 else ''}</option>")
     lo, hi = TIMEOUT_RANGE
-    checked = " checked" if st["debug_mode"] is True else ""
+    span = f"<span class='hint'>({lo}–{hi})</span>"
+    checked = " checked" if st["debug_mode"] else ""
     out.append(
         "<h2>Settings</h2>"
         f"<label>Check for new episodes every <select class='short' name='check_interval_hours'>{''.join(opts)}</select></label>"
-        "<p class='hint'>Checks run on the full hour. Settings take effect after a restart.</p>"
+        "<p class='hint'>Checks run on the full hour. The check interval and debug logging take effect after a restart.</p>"
         f"<details{' open' if errors else ''}><summary>Advanced</summary>"
         f"<label><input type='checkbox' name='debug_mode'{checked}> Debug logging</label>"
-        f"<label>Feed timeout <input type='number' name='rss_timeout' min='{lo}' max='{hi}' value='{e(st['rss_timeout'])}'> seconds</label>"
-        f"<label>Download timeout <input type='number' name='download_timeout' min='{lo}' max='{hi}' value='{e(st['download_timeout'])}'> seconds</label>"
+        f"<label>Feed timeout <input type='text' inputmode='numeric' name='rss_timeout' value='{e(st['rss_timeout'])}'> seconds {span}</label>"
+        f"<label>Download timeout <input type='text' inputmode='numeric' name='download_timeout' value='{e(st['download_timeout'])}'> seconds {span}</label>"
         "<p><a href='/log'>View logs</a></p>"
         "</details>"
     )
@@ -357,13 +373,17 @@ def render_log_page(source: str, lines: list) -> str:
     return "".join(out)
 
 
+# Polls /boot until it answers with a different BOOT_ID: the old process may
+# keep serving for a while (e.g. during a long RSS check) before it restarts.
 RESTARTING_PAGE = "".join(_head("KnobFM restarting")) + """<h1>Restarting…</h1>
 <p>This page reloads when the player is back.</p>
 <script>
-function poll(){fetch('/',{cache:'no-store'}).then(function(r){if(r.ok)location.href='/';else setTimeout(poll,2000)})
+var old='%s';
+function poll(){fetch('/boot',{cache:'no-store'}).then(function(r){return r.ok?r.text():old})
+.then(function(t){if(t&&t!==old)location.href='/';else setTimeout(poll,2000)})
 .catch(function(){setTimeout(poll,2000)})}
-setTimeout(poll,4000);
-</script></body></html>"""
+setTimeout(poll,2000);
+</script></body></html>""" % BOOT_ID
 
 
 def _make_handler(editor: ConfigEditor):
@@ -390,6 +410,8 @@ def _make_handler(editor: ConfigEditor):
             path, _, query = self.path.partition("?")
             if path == "/log":
                 return self._send(200, render_log_page(*read_log()))
+            if path == "/boot":
+                return self._send(200, BOOT_ID)
             if path != "/":
                 return self._send(404, "Not found")
             try:
@@ -402,6 +424,11 @@ def _make_handler(editor: ConfigEditor):
             if self.path == "/restart":
                 if not editor.on_restart:
                     return self._send(404, "Not found")
+                # A config the player can't load would leave it dead after restart
+                try:
+                    Config(str(editor.path))
+                except Exception as ex:
+                    return self._send(409, f"Not restarting, config.json is invalid: {html.escape(str(ex))}")
                 log("INFO", "Restart requested via web editor")
                 # Answer first: the restart tears down this server
                 self._send(200, RESTARTING_PAGE)
@@ -413,7 +440,11 @@ def _make_handler(editor: ConfigEditor):
             if length > MAX_BODY_BYTES:
                 return self._send(413, "Too large")
             form = parse_qs(self.rfile.read(length).decode("utf-8"), keep_blank_values=True)
-            values, errors = editor.parse_form(form)
+            try:
+                current = _settings(editor.load())
+            except (OSError, ValueError):
+                current = None
+            values, errors = editor.parse_form(form, current)
             if not errors:
                 try:
                     editor.save(values)
